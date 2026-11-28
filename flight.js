@@ -16,7 +16,8 @@ const bodies = [
 ].map(([name, type, radius, orbit, longitude, tilt, texture, color], index) => {
   const angle = THREE.MathUtils.degToRad(longitude);
   const position = new THREE.Vector3(Math.cos(angle) * orbit * AU, 0, Math.sin(angle) * orbit * AU);
-  return {name, type, radius, position, tilt: THREE.MathUtils.degToRad(tilt), texture, color, index};
+  const flattening = ({5: .935, 6: .902, 7: .977, 8: .983})[index] ?? 1;
+  return {name, type, radius, position, tilt: THREE.MathUtils.degToRad(tilt), flattening, texture, color, index};
 });
 const moon = bodies.at(-1);
 moon.position.copy(bodies[3].position).add(new THREE.Vector3(321245, 0, 211074).setLength(384400));
@@ -58,6 +59,10 @@ function startFlight() {
   const ship = new THREE.Vector3();
   const forward = new THREE.Vector3();
   const motion = new THREE.Vector3();
+  const course = new THREE.Vector3();
+  const relativePosition = new THREE.Vector3();
+  const localCourse = new THREE.Vector3();
+  const tiltAxis = new THREE.Vector3(0, 0, 1);
   const cameraOffset = new THREE.Vector3();
   const pointingCamera = new THREE.PerspectiveCamera();
   pointingCamera.rotation.order = 'YXZ';
@@ -83,7 +88,7 @@ function startFlight() {
       ? new THREE.MeshBasicMaterial({map})
       : litMaterial(map, body.sunward);
     const globe = new THREE.Mesh(sphere, material);
-    globe.scale.y = ({5: .935, 6: .902, 7: .977, 8: .983})[body.index] ?? 1;
+    globe.scale.y = body.flattening;
     body.group.add(globe);
     if (body.name === 'Saturn') body.group.add(makeRings(body.sunward, body.tilt));
     scene.add(body.group);
@@ -171,6 +176,46 @@ function startFlight() {
   function adjustSpeed(increase) {
     const next = increase ? (speed ? speed * 1.6 : 1) : speed / 1.6;
     if (Number.isFinite(next)) setSpeed(next < .001 ? 0 : next);
+  }
+
+  function advanceShip() {
+    const step = Math.hypot(motion.x, motion.y, motion.z);
+    if (!step) return;
+    course.set(motion.x / step, motion.y / step, motion.z / step);
+    let travel = step;
+    let obstruction;
+
+    for (const body of bodies) {
+      // Transform the ray to the body's local frame, where its oblate
+      // surface becomes a sphere when the polar axis is stretched.
+      relativePosition.copy(ship).sub(body.position).applyAxisAngle(tiltAxis, -body.tilt);
+      relativePosition.y /= body.flattening;
+      localCourse.copy(course).applyAxisAngle(tiltAxis, -body.tilt);
+      localCourse.y /= body.flattening;
+      const localScale = localCourse.length();
+      localCourse.divideScalar(localScale);
+      const closest = -relativePosition.dot(localCourse);
+      if (closest <= 0) continue;
+      relativePosition.addScaledVector(localCourse, closest);
+      const clearanceRadius = body.radius + .01;
+      const halfChordSquared = clearanceRadius ** 2 - relativePosition.lengthSq();
+      if (halfChordSquared < 0) continue;
+      const entry = Math.max(0, closest - Math.sqrt(halfChordSquared)) / localScale;
+      if (entry > travel) continue;
+      travel = entry;
+      obstruction = body;
+    }
+
+    motion.copy(ship).addScaledVector(course, travel);
+    if (Number.isFinite(Math.hypot(motion.x, motion.y, motion.z))) ship.copy(motion);
+    else setSpeed(0);
+
+    if (obstruction) {
+      directions.clear();
+      clearTimeout(warpTimer);
+      setSpeed(0);
+      status.textContent = `SURFACE PROXIMITY / ${obstruction.name.toUpperCase()}`;
+    }
   }
 
   function updateReadouts() {
@@ -262,9 +307,8 @@ function startFlight() {
         Number(directions.has('KeyE')) - Number(directions.has('KeyQ')),
         Number(directions.has('KeyS')) - Number(directions.has('KeyW')),
       ).normalize().applyQuaternion(camera.quaternion).multiplyScalar(maneuverSpeed * dt);
-      motion.addScaledVector(forward, speed * dt).add(ship);
-      if (Number.isFinite(Math.hypot(motion.x, motion.y, motion.z))) ship.copy(motion);
-      else setSpeed(0);
+      motion.addScaledVector(forward, speed * dt);
+      advanceShip();
     }
     // Rebase the world around the ship. Uniform rescaling at extreme ranges
     // keeps translations finite on the GPU without altering apparent angles.
