@@ -351,10 +351,11 @@ function startFlight() {
 function makeFleet() {
   const fleet = new THREE.Group();
   const carriers = [];
-  const steel = new THREE.MeshStandardMaterial({color: 0x9caabd, roughness: .62, flatShading: true});
-  const armor = new THREE.MeshStandardMaterial({color: 0x53627b, roughness: .74, flatShading: true});
-  const recess = new THREE.MeshStandardMaterial({color: 0x202c3d, roughness: .8});
-  const stripe = new THREE.MeshStandardMaterial({color: 0x9b4638, roughness: .75});
+  const plating = makeHullTextures();
+  const steel = new THREE.MeshStandardMaterial({color: 0xaebccc, roughness: .62, flatShading: true, ...plating});
+  const armor = new THREE.MeshStandardMaterial({color: 0x63748c, roughness: .74, flatShading: true, ...plating});
+  const recess = new THREE.MeshStandardMaterial({color: 0x263447, roughness: .8, ...plating});
+  const stripe = new THREE.MeshStandardMaterial({color: 0xa15445, roughness: .75, ...plating});
   const lamps = new THREE.MeshBasicMaterial({color: 0xffbc68});
   const glass = new THREE.MeshBasicMaterial({color: 0x8bd8ff});
   const box = new THREE.BoxGeometry();
@@ -437,7 +438,7 @@ function makeFleet() {
     if (carrier) carriers.push(vessel);
   }
 
-  loadCarrierModels(carriers);
+  loadCarrierModels(carriers, plating);
   const fill = new THREE.HemisphereLight(0xc9dbff, 0x434c62, 1.45);
   const key = new THREE.DirectionalLight(0xffeedb, 2.8);
   key.position.set(-2, 3, -1);
@@ -445,21 +446,129 @@ function makeFleet() {
   return fleet;
 }
 
-async function loadCarrierModels(vessels) {
+function makeHullTextures() {
+  const size = 512;
+  function surface() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    return canvas.getContext('2d');
+  }
+  const paint = surface();
+  const relief = surface();
+  let seed = 413;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+
+  paint.fillStyle = '#7b838c';
+  paint.fillRect(0, 0, size, size);
+  relief.fillStyle = '#303030';
+  relief.fillRect(0, 0, size, size);
+
+  const rowHeights = [76, 102, 69, 104, 82, 79];
+  const panelWidths = [89, 133, 77, 118, 95];
+  let y = 0;
+  for (const height of rowHeights) {
+    let x = Math.floor(random() * 100) - 100;
+    for (const width of panelWidths) {
+      const shade = 208 + Math.floor(random() * 43);
+      const inset = random() < .52;
+      const vent = random() < .28;
+      for (const offset of [0, size]) {
+        const left = x + offset;
+        paint.fillStyle = `rgb(${shade - 6}, ${shade}, ${shade + 4})`;
+        paint.fillRect(left + 2, y + 2, width - 4, height - 4);
+        paint.fillStyle = 'rgba(255,255,255,.55)';
+        paint.fillRect(left + 2, y + 2, width - 4, 2);
+        paint.fillRect(left + 2, y + 4, 2, height - 6);
+        paint.fillStyle = 'rgba(20,28,37,.23)';
+        paint.fillRect(left + 4, y + height - 5, width - 7, 3);
+        relief.fillStyle = '#c4c4c4';
+        relief.fillRect(left + 2, y + 2, width - 4, height - 4);
+        if (inset) {
+          paint.fillStyle = 'rgba(48,61,75,.26)';
+          paint.fillRect(left + 12, y + height - 23, width - 32, 13);
+          paint.fillStyle = 'rgba(254,253,241,.53)';
+          paint.fillRect(left + 15, y + height - 17, 15, 3);
+          relief.fillStyle = '#757575';
+          relief.fillRect(left + 12, y + height - 23, width - 32, 13);
+        }
+        if (vent) {
+          for (let slat = 0; slat < 5; slat++) {
+            paint.fillStyle = '#8d98a4';
+            paint.fillRect(left + 14 + slat * 5, y + 12, 3, 15);
+            relief.fillStyle = '#626262';
+            relief.fillRect(left + 14 + slat * 5, y + 12, 3, 15);
+          }
+        }
+        paint.fillStyle = 'rgba(41,51,62,.55)';
+        for (const boltX of [left + 7, left + width - 11]) {
+          paint.fillRect(boltX, y + 7, 3, 3);
+          paint.fillRect(boltX, y + height - 11, 3, 3);
+        }
+      }
+      x += width;
+    }
+    y += height;
+  }
+
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.floor(random() * size);
+    const y = Math.floor(random() * size);
+    paint.fillStyle = random() < .5 ? 'rgba(25,31,40,.12)' : 'rgba(255,255,255,.24)';
+    paint.fillRect(x, y, 1 + Math.floor(random() * 6), 1);
+  }
+
+  function texture(context, colorSpace) {
+    const map = new THREE.CanvasTexture(context.canvas);
+    map.colorSpace = colorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    return map;
+  }
+  return {
+    map: texture(paint, THREE.SRGBColorSpace),
+    bumpMap: texture(relief, THREE.NoColorSpace),
+    bumpScale: .003,
+  };
+}
+
+function projectHullUVs(positions, normals) {
+  const uv = new Float32Array(positions.length / 3 * 2);
+  const repeatsPerKm = 4;
+  for (let triangle = 0; triangle < positions.length; triangle += 9) {
+    const nx = Math.abs(normals[triangle]);
+    const ny = Math.abs(normals[triangle + 1]);
+    const nz = Math.abs(normals[triangle + 2]);
+    const side = nx >= ny && nx >= nz;
+    const deck = !side && ny >= nz;
+    const uAxis = side ? 2 : 0;
+    const vAxis = deck ? 2 : 1;
+    for (let index = triangle; index < triangle + 9; index += 3) {
+      const vertex = index / 3 * 2;
+      uv[vertex] = positions[index + uAxis] * repeatsPerKm;
+      uv[vertex + 1] = positions[index + vAxis] * repeatsPerKm;
+    }
+  }
+  return uv;
+}
+
+async function loadCarrierModels(vessels, plating) {
   try {
     const response = await fetch(new URL('./assets/flagship-mesh.bin', import.meta.url));
     if (!response.ok) throw new Error(`Flagship mesh returned ${response.status}`);
     const buffer = await response.arrayBuffer();
     const header = new DataView(buffer);
     const metal = (color, metalness = .26, roughness = .51) =>
-      new THREE.MeshStandardMaterial({color, metalness, roughness});
+      new THREE.MeshStandardMaterial({color, metalness, roughness, ...plating});
     const light = color => new THREE.MeshBasicMaterial({color});
     const materials = [
       metal(0x222b3c), metal(0x738092), metal(0x9aa5b2, .4),
       metal(0xc1c7d4, .39), metal(0x455065), metal(0x9b2826),
       metal(0xb66733, .36), light(0xffba56), light(0x5acbff),
       light(0xd9faff), new THREE.MeshStandardMaterial({
-        color: 0x703716, emissive: 0xb94613, emissiveIntensity: .38, roughness: .68,
+        color: 0x703716, emissive: 0xb94613, emissiveIntensity: .38, roughness: .68, ...plating,
       }),
     ];
     const model = new THREE.Group();
@@ -473,8 +582,10 @@ async function loadCarrierModels(vessels) {
       const normals = new Int16Array(buffer, offset, components);
       offset += components * 2;
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(packedPositions, value => value / 10000), 3));
+      const positions = Float32Array.from(packedPositions, value => value / 10000);
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3, true));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(projectHullUVs(positions, normals), 2));
       model.add(new THREE.Mesh(geometry, material));
     }
     addEnginePlumes(model);
