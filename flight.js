@@ -57,8 +57,8 @@ function startFlight() {
   const loader = new THREE.TextureLoader();
   const sphere = new THREE.SphereGeometry(1, 96, 64);
   const ship = new THREE.Vector3();
-  const spacecraft = makeSpacecraft();
-  const chaseOffset = new THREE.Vector3(0, .027, .17);
+  const fleet = makeFleet();
+  const chaseOffset = new THREE.Vector3();
   const forward = new THREE.Vector3();
   const motion = new THREE.Vector3();
   const course = new THREE.Vector3();
@@ -78,7 +78,7 @@ function startFlight() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   viewport.append(renderer.domElement);
   scene.background = makeStarfield();
-  scene.add(spacecraft);
+  scene.add(fleet);
 
   for (const body of bodies) {
     body.sunward = body.position.clone().negate().normalize();
@@ -114,6 +114,8 @@ function startFlight() {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    const chaseDistance = Math.max(5, 5 / camera.aspect);
+    chaseOffset.set(camera.aspect > 1.1 ? -1.10 : 0, .56, chaseDistance);
     if (tracking) pointAtTarget(true);
   }
   new ResizeObserver(resize).observe(viewport);
@@ -316,8 +318,13 @@ function startFlight() {
     // Rebase the world around the ship. Uniform rescaling at extreme ranges
     // keeps translations finite on the GPU without altering apparent angles.
     const renderScale = Math.min(1, 1e10 / Math.max(Math.abs(ship.x), Math.abs(ship.y), Math.abs(ship.z), 1));
-    camera.position.copy(chaseOffset).applyQuaternion(camera.quaternion);
-    spacecraft.quaternion.copy(camera.quaternion);
+    camera.position.copy(chaseOffset).applyQuaternion(camera.quaternion).multiplyScalar(renderScale);
+    if (camera.near !== .001 * renderScale) {
+      camera.near = .001 * renderScale;
+      camera.updateProjectionMatrix();
+    }
+    fleet.quaternion.copy(camera.quaternion);
+    fleet.scale.setScalar(renderScale);
     for (const body of bodies) {
       body.group.position.copy(body.position).sub(ship).multiplyScalar(renderScale);
       body.group.scale.setScalar(body.radius * renderScale);
@@ -330,41 +337,112 @@ function startFlight() {
   });
 }
 
-function makeSpacecraft() {
-  const craft = new THREE.Group();
-  const hull = new THREE.MeshStandardMaterial({color: 0xaebdd0, flatShading: true, roughness: .65});
-  const trim = new THREE.MeshStandardMaterial({color: 0x37475e, flatShading: true});
-  const engine = new THREE.MeshBasicMaterial({color: 0x8fdfff});
+function makeFleet() {
+  const fleet = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({color: 0x9caabd, roughness: .62, flatShading: true});
+  const armor = new THREE.MeshStandardMaterial({color: 0x53627b, roughness: .74, flatShading: true});
+  const recess = new THREE.MeshStandardMaterial({color: 0x202c3d, roughness: .8});
+  const stripe = new THREE.MeshStandardMaterial({color: 0x9b4638, roughness: .75});
+  const lamps = new THREE.MeshBasicMaterial({color: 0xffbc68});
+  const glass = new THREE.MeshBasicMaterial({color: 0x8bd8ff});
+  const box = new THREE.BoxGeometry();
+  const cylinder = new THREE.CylinderGeometry(.5, .5, 1, 8);
+  cylinder.rotateX(Math.PI / 2);
 
-  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(.002, .010, .067, 5), hull);
-  fuselage.rotation.x = -Math.PI / 2;
-  craft.add(fuselage);
+  function detail(vessel, material, width, height, length, x, y, z, geometry = box) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.scale.set(width, height, length);
+    mesh.position.set(x, y, z);
+    vessel.add(mesh);
+    return mesh;
+  }
 
-  const planform = new THREE.Shape();
-  planform.moveTo(0, .022);
-  planform.lineTo(-.037, -.024);
-  planform.lineTo(-.030, -.031);
-  planform.lineTo(.030, -.031);
-  planform.lineTo(.037, -.024);
-  planform.closePath();
-  const wings = new THREE.Mesh(new THREE.ExtrudeGeometry(planform, {depth: .004, bevelEnabled: false}), hull);
-  wings.rotation.x = -Math.PI / 2;
-  craft.add(wings);
+  // Build in normalized coordinates, then size each model in scene kilometers.
+  const formation = [
+    {name: 'Flagship', size: [ .667, .400, 2 ], position: [0, 0, 0], flagship: true},
+    {name: 'Battleship', size: [ .245, .150, .8 ], position: [-1.39, -.19, -.30]},
+    {name: 'Cruiser', size: [ .130, .078, .4 ], position: [1.18, -.14, -.48]},
+    {name: 'Destroyer', size: [ .060, .037, .2 ], position: [-.94, .13, -.89]},
+    {name: 'Corvette', size: [ .028, .017, .08 ], position: [1.66, .11, -.77]},
+    {name: 'Fighter', size: [ .014, .005, .02 ], position: [.78, .07, -1.19]},
+    {name: 'Fighter', size: [ .014, .005, .02 ], position: [.84, .09, -1.11]},
+    {name: 'Fighter', size: [ .014, .005, .02 ], position: [.90, .07, -1.19]},
+  ];
+  const prow = new THREE.Shape();
+  prow.moveTo(0, .5);
+  prow.lineTo(-.20, .43);
+  prow.lineTo(-.36, .20);
+  prow.lineTo(-.40, -.33);
+  prow.lineTo(-.29, -.47);
+  prow.lineTo(.29, -.47);
+  prow.lineTo(.40, -.33);
+  prow.lineTo(.36, .20);
+  prow.lineTo(.20, .43);
+  prow.closePath();
+  const hull = new THREE.ExtrudeGeometry(prow, {depth: .36, bevelEnabled: false});
+  hull.rotateX(-Math.PI / 2);
 
-  for (const x of [-.016, .016]) {
-    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(.005, .007, .035, 6), trim);
-    nacelle.rotation.x = -Math.PI / 2;
-    nacelle.position.set(x, .003, .016);
-    const nozzle = new THREE.Mesh(new THREE.CircleGeometry(.0048, 6), engine);
-    nozzle.position.set(x, .003, .034);
-    craft.add(nacelle, nozzle);
+  const fighterProfile = new THREE.Shape();
+  fighterProfile.moveTo(0, .5);
+  fighterProfile.lineTo(-.5, -.42);
+  fighterProfile.lineTo(-.20, -.33);
+  fighterProfile.lineTo(0, -.50);
+  fighterProfile.lineTo(.20, -.33);
+  fighterProfile.lineTo(.5, -.42);
+  fighterProfile.closePath();
+  const fighterHull = new THREE.ExtrudeGeometry(fighterProfile, {depth: .50, bevelEnabled: false});
+  fighterHull.rotateX(-Math.PI / 2);
+
+  for (const {name, size, position, flagship} of formation) {
+    const vessel = new THREE.Group();
+    vessel.name = name;
+    vessel.scale.set(...size);
+    vessel.position.set(...position);
+    fleet.add(vessel);
+
+    if (name === 'Fighter') {
+      detail(vessel, steel, 1, 1, 1, 0, -.50, 0, fighterHull);
+      detail(vessel, glass, .17, .50, .22, 0, .25, -.12);
+      detail(vessel, glass, .19, .20, .014, 0, -.25, .482);
+      continue;
+    }
+
+    detail(vessel, armor, 1, 1, 1, 0, -.24, 0, hull);
+    detail(vessel, steel, .50, .11, .69, 0, .16, .02);
+    detail(vessel, recess, .36, .10, .30, 0, .25, .16);
+    detail(vessel, steel, .29, .13, .19, 0, .34, .19);
+    detail(vessel, glass, .25, .045, .195, 0, .38, .19);
+    detail(vessel, armor, .025, .10, .018, 0, .45, .19);
+    detail(vessel, armor, .34, .26, .26, 0, -.37, .04);
+
+    for (const side of [-1, 1]) {
+      detail(vessel, steel, .20, .31, .40, side * .40, -.04, .24);
+      detail(vessel, stripe, .203, .055, .29, side * .398, .015, .24);
+      detail(vessel, armor, .18, .25, .21, side * .35, -.065, .39, cylinder);
+      detail(vessel, glass, .126, .18, .004, side * .35, -.065, .498, cylinder);
+      detail(vessel, steel, .16, .14, .30, side * .24, .15, -.22);
+
+      if (flagship) {
+        detail(vessel, recess, .10, .21, .33, side * .359, -.05, -.16);
+        detail(vessel, steel, .14, .035, .34, side * .352, -.16, -.16);
+        detail(vessel, steel, .12, .042, .34, side * .354, .052, -.16);
+        detail(vessel, lamps, .104, .025, .29, side * .359, -.13, -.16);
+        for (let row = 0; row < 2; row++) {
+          for (let window = 0; window < 7; window++) {
+            detail(vessel, lamps, .008, .015, .012, side * .325, .169 + row * .045, -.34 + window * .040);
+          }
+        }
+        detail(vessel, armor, .16, .13, .25, side * .35, .17, .19).rotation.z = side * .38;
+        detail(vessel, steel, .045, .22, .12, side * .40, -.20, .18).rotation.z = side * .34;
+      }
+    }
   }
 
   const fill = new THREE.HemisphereLight(0xd1e3ff, 0x4c5872, 1.3);
   const key = new THREE.DirectionalLight(0xffeedb, 2.2);
   key.position.set(-1, 2, 1);
-  craft.add(fill, key);
-  return craft;
+  fleet.add(fill, key);
+  return fleet;
 }
 
 function format(value, decimals = 0) {
