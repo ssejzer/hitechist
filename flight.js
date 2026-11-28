@@ -51,12 +51,14 @@ el('fullscreen').addEventListener('click', async () => {
 
 
 function startFlight() {
-  const camera = new THREE.PerspectiveCamera(45, 1, 1, 1e12);
+  const camera = new THREE.PerspectiveCamera(45, 1, .001, 1e12);
   camera.rotation.order = 'YXZ';
   const scene = new THREE.Scene();
   const loader = new THREE.TextureLoader();
   const sphere = new THREE.SphereGeometry(1, 96, 64);
   const ship = new THREE.Vector3();
+  const spacecraft = makeSpacecraft();
+  const chaseOffset = new THREE.Vector3(0, .027, .17);
   const forward = new THREE.Vector3();
   const motion = new THREE.Vector3();
   const course = new THREE.Vector3();
@@ -76,6 +78,7 @@ function startFlight() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   viewport.append(renderer.domElement);
   scene.background = makeStarfield();
+  scene.add(spacecraft);
 
   for (const body of bodies) {
     body.sunward = body.position.clone().negate().normalize();
@@ -313,6 +316,8 @@ function startFlight() {
     // Rebase the world around the ship. Uniform rescaling at extreme ranges
     // keeps translations finite on the GPU without altering apparent angles.
     const renderScale = Math.min(1, 1e10 / Math.max(Math.abs(ship.x), Math.abs(ship.y), Math.abs(ship.z), 1));
+    camera.position.copy(chaseOffset).applyQuaternion(camera.quaternion);
+    spacecraft.quaternion.copy(camera.quaternion);
     for (const body of bodies) {
       body.group.position.copy(body.position).sub(ship).multiplyScalar(renderScale);
       body.group.scale.setScalar(body.radius * renderScale);
@@ -323,6 +328,43 @@ function startFlight() {
       nextReadout = time + 100;
     }
   });
+}
+
+function makeSpacecraft() {
+  const craft = new THREE.Group();
+  const hull = new THREE.MeshStandardMaterial({color: 0xaebdd0, flatShading: true, roughness: .65});
+  const trim = new THREE.MeshStandardMaterial({color: 0x37475e, flatShading: true});
+  const engine = new THREE.MeshBasicMaterial({color: 0x8fdfff});
+
+  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(.002, .010, .067, 5), hull);
+  fuselage.rotation.x = -Math.PI / 2;
+  craft.add(fuselage);
+
+  const planform = new THREE.Shape();
+  planform.moveTo(0, .022);
+  planform.lineTo(-.037, -.024);
+  planform.lineTo(-.030, -.031);
+  planform.lineTo(.030, -.031);
+  planform.lineTo(.037, -.024);
+  planform.closePath();
+  const wings = new THREE.Mesh(new THREE.ExtrudeGeometry(planform, {depth: .004, bevelEnabled: false}), hull);
+  wings.rotation.x = -Math.PI / 2;
+  craft.add(wings);
+
+  for (const x of [-.016, .016]) {
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(.005, .007, .035, 6), trim);
+    nacelle.rotation.x = -Math.PI / 2;
+    nacelle.position.set(x, .003, .016);
+    const nozzle = new THREE.Mesh(new THREE.CircleGeometry(.0048, 6), engine);
+    nozzle.position.set(x, .003, .034);
+    craft.add(nacelle, nozzle);
+  }
+
+  const fill = new THREE.HemisphereLight(0xd1e3ff, 0x4c5872, 1.3);
+  const key = new THREE.DirectionalLight(0xffeedb, 2.2);
+  key.position.set(-1, 2, 1);
+  craft.add(fill, key);
+  return craft;
 }
 
 function format(value, decimals = 0) {

@@ -41,8 +41,6 @@ i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#a2bfff
 .measurements div:last-child{border:0;padding:0}
 .measurements span{font:500 10px var(--mono);letter-spacing:.08em;color:#b1bdcf;white-space:nowrap}
 .measurements strong{font:500 13px var(--mono);white-space:nowrap}
-.reticle{position:absolute;top:50%;left:50%;width:36px;height:36px;transform:translate(-50%,-50%);pointer-events:none;opacity:.65;background:linear-gradient(#c7d6f8,#c7d6f8) center top/1px 8px,linear-gradient(#c7d6f8,#c7d6f8) center bottom/1px 8px,linear-gradient(#c7d6f8,#c7d6f8) left center/8px 1px,linear-gradient(#c7d6f8,#c7d6f8) right center/8px 1px;background-repeat:no-repeat}
-.reticle span{position:absolute;inset:17px;background:#d4dff8;border-radius:50%}
 .view-label{position:absolute;right:31px;bottom:161px;color:#c0cde3;pointer-events:none}
 .view-label i{background:none;border:1px solid #a2bfff;box-shadow:none}
 .flight{position:absolute;bottom:55px;left:30px;right:30px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}

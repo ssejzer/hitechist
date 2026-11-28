@@ -10,7 +10,7 @@
 </head>
 <body>
 <main id="simulator">
-  <div id="viewport" aria-label="First-person spacecraft view"></div>
+  <div id="viewport" aria-label="Outside view of the spacecraft"></div>
   <div class="vignette"></div>
   <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true">✳</span><div>HELIOS<small>FLIGHT SIMULATOR</small></div></div>
@@ -31,8 +31,7 @@
       <div><span>ONE-WAY LIGHT TIME</span><strong id="light-time">—</strong></div>
     </div>
   </section>
-  <div class="reticle" aria-hidden="true"><span></span></div>
-  <div class="view-label"><i></i> FORWARD VIEW</div>
+  <div class="view-label"><i></i> OUTSIDE VIEW</div>
   <section class="flight" aria-label="Flight controls">
     <div class="flight-top">
       <div class="speed">
@@ -51,14 +50,14 @@
   </section>
   <footer>
     <div class="status"><i></i> <span id="flight-status">SYSTEMS ONLINE</span></div>
-    <div class="shortcuts"><kbd>DRAG</kbd> Look <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move <kbd>SPACE</kbd> Brake</div>
+    <div class="shortcuts"><kbd>DRAG</kbd> Steer <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move <kbd>SPACE</kbd> Brake</div>
     <button id="fullscreen" aria-label="Toggle fullscreen">⛶</button>
   </footer>
   <dialog id="controls">
     <form method="dialog"><button aria-label="Close controls">×</button></form>
     <h2>Flight controls</h2>
     <dl>
-      <dt>Drag the viewport</dt><dd>Look around from the ship.</dd>
+      <dt>Drag the viewport</dt><dd>Turn the ship. The outside camera follows from behind.</dd>
       <dt>W A S D / Q E</dt><dd>Move forward, left, back, right, down or up.</dd>
       <dt>Flight speed</dt><dd>Set forward cruise speed in km/s. Scientific notation is accepted.</dd>
       <dt>Mouse wheel / + and −</dt><dd>Adjust cruise speed. Space brakes. The ship also stops when it reaches a body’s surface.</dd>
