@@ -52,7 +52,11 @@ el('fullscreen').addEventListener('click', async () => {
 
 function startFlight() {
   const camera = new THREE.PerspectiveCamera(45, 1, .001, 1e12);
-  camera.rotation.order = 'YXZ';
+  const heading = new THREE.Quaternion();
+  const steering = new THREE.Euler(0, 0, 0, 'YXZ');
+  const chaseRotation = new THREE.Quaternion();
+  const chaseAim = new THREE.Vector3();
+  const flightAhead = new THREE.Vector3(0, 0, -1);
   const scene = new THREE.Scene();
   const loader = new THREE.TextureLoader();
   const sphere = new THREE.SphereGeometry(1, 96, 64);
@@ -114,8 +118,12 @@ function startFlight() {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    const chaseDistance = Math.max(5, 5 / camera.aspect);
-    chaseOffset.set(camera.aspect > 1.1 ? -1.10 : 0, .56, chaseDistance);
+    const chaseDistance = Math.max(1.48, 1.47 / camera.aspect);
+    chaseOffset.set(-2.24, .47, .42).multiplyScalar(chaseDistance);
+    chaseAim.set(camera.aspect > 1.1 ? -.09 : 0, .18, camera.aspect > 1.1 ? -.24 : 0);
+    pointingCamera.position.copy(chaseOffset);
+    pointingCamera.lookAt(chaseAim);
+    chaseRotation.copy(pointingCamera.quaternion);
     if (tracking) pointAtTarget(true);
   }
   new ResizeObserver(resize).observe(viewport);
@@ -133,7 +141,7 @@ function startFlight() {
       relative.addScaledVector(up, -relative.length() * .10);
       pointingCamera.lookAt(relative);
     }
-    camera.quaternion.copy(pointingCamera.quaternion);
+    heading.copy(pointingCamera.quaternion).multiply(chaseRotation.clone().invert());
   }
 
   function select(body, frame = false) {
@@ -284,8 +292,10 @@ function startFlight() {
   viewport.addEventListener('pointermove', event => {
     if (pointer?.id !== event.pointerId) return;
     tracking = false;
-    camera.rotation.y -= (event.clientX - pointer.x) * .003;
-    camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - (event.clientY - pointer.y) * .003, -1.56, 1.56);
+    steering.setFromQuaternion(heading);
+    steering.y -= (event.clientX - pointer.x) * .003;
+    steering.x = THREE.MathUtils.clamp(steering.x - (event.clientY - pointer.y) * .003, -1.56, 1.56);
+    heading.setFromEuler(steering);
     pointer.x = event.clientX;
     pointer.y = event.clientY;
   });
@@ -304,26 +314,27 @@ function startFlight() {
     previousTime = time;
     if (speed || directions.size) {
       tracking = false;
-      camera.getWorldDirection(forward);
+      forward.copy(flightAhead).applyQuaternion(heading);
       const distance = Math.hypot(ship.x - target.position.x, ship.y - target.position.y, ship.z - target.position.z);
       const maneuverSpeed = Math.max(1, Math.min(distance * .16, 1e7));
       motion.set(
         Number(directions.has('KeyD')) - Number(directions.has('KeyA')),
         Number(directions.has('KeyE')) - Number(directions.has('KeyQ')),
         Number(directions.has('KeyS')) - Number(directions.has('KeyW')),
-      ).normalize().applyQuaternion(camera.quaternion).multiplyScalar(maneuverSpeed * dt);
+      ).normalize().applyQuaternion(heading).multiplyScalar(maneuverSpeed * dt);
       motion.addScaledVector(forward, speed * dt);
       advanceShip();
     }
     // Rebase the world around the ship. Uniform rescaling at extreme ranges
     // keeps translations finite on the GPU without altering apparent angles.
     const renderScale = Math.min(1, 1e10 / Math.max(Math.abs(ship.x), Math.abs(ship.y), Math.abs(ship.z), 1));
-    camera.position.copy(chaseOffset).applyQuaternion(camera.quaternion).multiplyScalar(renderScale);
+    camera.position.copy(chaseOffset).applyQuaternion(heading).multiplyScalar(renderScale);
+    camera.quaternion.copy(heading).multiply(chaseRotation);
     if (camera.near !== .001 * renderScale) {
       camera.near = .001 * renderScale;
       camera.updateProjectionMatrix();
     }
-    fleet.quaternion.copy(camera.quaternion);
+    fleet.quaternion.copy(heading);
     fleet.scale.setScalar(renderScale);
     for (const body of bodies) {
       body.group.position.copy(body.position).sub(ship).multiplyScalar(renderScale);
@@ -339,6 +350,7 @@ function startFlight() {
 
 function makeFleet() {
   const fleet = new THREE.Group();
+  const carriers = [];
   const steel = new THREE.MeshStandardMaterial({color: 0x9caabd, roughness: .62, flatShading: true});
   const armor = new THREE.MeshStandardMaterial({color: 0x53627b, roughness: .74, flatShading: true});
   const recess = new THREE.MeshStandardMaterial({color: 0x202c3d, roughness: .8});
@@ -359,14 +371,14 @@ function makeFleet() {
 
   // Build in normalized coordinates, then size each model in scene kilometers.
   const formation = [
-    {name: 'Flagship', size: [ .667, .400, 2 ], position: [0, 0, 0], flagship: true},
-    {name: 'Battleship', size: [ .245, .150, .8 ], position: [-1.39, -.19, -.30]},
-    {name: 'Cruiser', size: [ .130, .078, .4 ], position: [1.18, -.14, -.48]},
-    {name: 'Destroyer', size: [ .060, .037, .2 ], position: [-.94, .13, -.89]},
-    {name: 'Corvette', size: [ .028, .017, .08 ], position: [1.66, .11, -.77]},
-    {name: 'Fighter', size: [ .014, .005, .02 ], position: [.78, .07, -1.19]},
-    {name: 'Fighter', size: [ .014, .005, .02 ], position: [.84, .09, -1.11]},
-    {name: 'Fighter', size: [ .014, .005, .02 ], position: [.90, .07, -1.19]},
+    {name: 'Flagship', size: [ .667, .400, 2 ], position: [0, 0, 0], carrier: true},
+    {name: 'Battleship', size: [ .245, .150, .8 ], position: [-.30, -.24, -.40], carrier: true},
+    {name: 'Cruiser', size: [ .130, .078, .4 ], position: [-.33, -.25, .55], carrier: true},
+    {name: 'Destroyer', size: [ .060, .037, .2 ], position: [-.43, -.26, .84]},
+    {name: 'Corvette', size: [ .028, .017, .08 ], position: [-.42, -.26, 1.05]},
+    {name: 'Fighter', size: [ .014, .005, .02 ], position: [-.40, -.25, 1.19]},
+    {name: 'Fighter', size: [ .014, .005, .02 ], position: [-.45, -.27, 1.25]},
+    {name: 'Fighter', size: [ .014, .005, .02 ], position: [-.40, -.25, 1.30]},
   ];
   const prow = new THREE.Shape();
   prow.moveTo(0, .5);
@@ -393,7 +405,7 @@ function makeFleet() {
   const fighterHull = new THREE.ExtrudeGeometry(fighterProfile, {depth: .50, bevelEnabled: false});
   fighterHull.rotateX(-Math.PI / 2);
 
-  for (const {name, size, position, flagship} of formation) {
+  for (const {name, size, position, carrier} of formation) {
     const vessel = new THREE.Group();
     vessel.name = name;
     vessel.scale.set(...size);
@@ -421,28 +433,97 @@ function makeFleet() {
       detail(vessel, armor, .18, .25, .21, side * .35, -.065, .39, cylinder);
       detail(vessel, glass, .126, .18, .004, side * .35, -.065, .498, cylinder);
       detail(vessel, steel, .16, .14, .30, side * .24, .15, -.22);
+    }
+    if (carrier) carriers.push(vessel);
+  }
 
-      if (flagship) {
-        detail(vessel, recess, .10, .21, .33, side * .359, -.05, -.16);
-        detail(vessel, steel, .14, .035, .34, side * .352, -.16, -.16);
-        detail(vessel, steel, .12, .042, .34, side * .354, .052, -.16);
-        detail(vessel, lamps, .104, .025, .29, side * .359, -.13, -.16);
-        for (let row = 0; row < 2; row++) {
-          for (let window = 0; window < 7; window++) {
-            detail(vessel, lamps, .008, .015, .012, side * .325, .169 + row * .045, -.34 + window * .040);
-          }
-        }
-        detail(vessel, armor, .16, .13, .25, side * .35, .17, .19).rotation.z = side * .38;
-        detail(vessel, steel, .045, .22, .12, side * .40, -.20, .18).rotation.z = side * .34;
+  loadCarrierModels(carriers);
+  const fill = new THREE.HemisphereLight(0xc9dbff, 0x434c62, 1.45);
+  const key = new THREE.DirectionalLight(0xffeedb, 2.8);
+  key.position.set(-2, 3, -1);
+  fleet.add(fill, key);
+  return fleet;
+}
+
+async function loadCarrierModels(vessels) {
+  try {
+    const response = await fetch(new URL('./assets/flagship-mesh.bin', import.meta.url));
+    if (!response.ok) throw new Error(`Flagship mesh returned ${response.status}`);
+    const buffer = await response.arrayBuffer();
+    const header = new DataView(buffer);
+    const metal = (color, metalness = .26, roughness = .51) =>
+      new THREE.MeshStandardMaterial({color, metalness, roughness});
+    const light = color => new THREE.MeshBasicMaterial({color});
+    const materials = [
+      metal(0x222b3c), metal(0x738092), metal(0x9aa5b2, .4),
+      metal(0xc1c7d4, .39), metal(0x455065), metal(0x9b2826),
+      metal(0xb66733, .36), light(0xffba56), light(0x5acbff),
+      light(0xd9faff), new THREE.MeshStandardMaterial({
+        color: 0x703716, emissive: 0xb94613, emissiveIntensity: .38, roughness: .68,
+      }),
+    ];
+    const model = new THREE.Group();
+    let offset = 0;
+    for (const material of materials) {
+      const vertexCount = header.getUint32(offset, true);
+      offset += 4;
+      const components = vertexCount * 3;
+      const packedPositions = new Int16Array(buffer, offset, components);
+      offset += components * 2;
+      const normals = new Int16Array(buffer, offset, components);
+      offset += components * 2;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(packedPositions, value => value / 10000), 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3, true));
+      model.add(new THREE.Mesh(geometry, material));
+    }
+    addEnginePlumes(model);
+    for (const vessel of vessels) {
+      vessel.clear();
+      vessel.scale.divide(new THREE.Vector3(.667, .4, 2));
+      vessel.add(model.clone());
+    }
+  } catch (error) {
+    console.warn('Could not load detailed carrier models', error);
+  }
+}
+
+function addEnginePlumes(model) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  const pixels = context.createImageData(canvas.width, canvas.height);
+  for (let x = 0; x < canvas.width; x++) {
+    const along = x / (canvas.width - 1);
+    for (let y = 0; y < canvas.height; y++) {
+      const across = (y + .5 - canvas.height / 2) / (canvas.height / 2);
+      const width = .55 * (1 - .80 * along);
+      const intensity = Math.exp(-3.5 * (across / width) ** 2) * (1 - along) ** 1.8;
+      const core = Math.exp(-17 * (across / width) ** 2) * (1 - along) ** 3;
+      const i = (y * canvas.width + x) * 4;
+      pixels.data.set([50 + 185 * core, 128 + 127 * core, 255, 255 * intensity], i);
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const geometry = new THREE.PlaneGeometry(.24, .14);
+  geometry.rotateY(-Math.PI / 2);
+  for (const side of [-1, 1]) {
+    for (const height of [-.093, -.005]) {
+      for (const angle of [0, Math.PI / 2]) {
+        const plume = new THREE.Mesh(geometry, material);
+        plume.position.set(side * .233, height, 1.08);
+        plume.rotation.z = angle;
+        model.add(plume);
       }
     }
   }
-
-  const fill = new THREE.HemisphereLight(0xd1e3ff, 0x4c5872, 1.3);
-  const key = new THREE.DirectionalLight(0xffeedb, 2.2);
-  key.position.set(-1, 2, 1);
-  fleet.add(fill, key);
-  return fleet;
 }
 
 function format(value, decimals = 0) {
