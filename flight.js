@@ -1,7 +1,6 @@
 import * as THREE from './assets/three.module.js';
 
 const AU = 149597870.7;
-const LIGHT_SPEED = 299792.458;
 const bodies = [
   ['Sun', 'Star', 695700, 0, 0, 0, 'sun', '#ffbe67'],
   ['Mercury', 'Rocky planet', 2439.7, .3871, 252, .034, 'mercury', '#a8a098'],
@@ -25,16 +24,12 @@ moon.position.copy(bodies[3].position).add(new THREE.Vector3(321245, 0, 211074).
 const el = id => document.getElementById(id);
 const viewport = el('viewport');
 const controls = el('controls');
-const speedInput = el('speed');
-const throttle = el('throttle');
-const status = el('flight-status');
-const directions = new Set();
 let renderer;
 
 try {
   renderer = new THREE.WebGLRenderer({antialias: true, logarithmicDepthBuffer: true});
 } catch {
-  status.textContent = 'WEBGL UNAVAILABLE';
+
   viewport.textContent = 'This simulator needs WebGL to display the solar system.';
   viewport.classList.add('unavailable');
 }
@@ -45,7 +40,7 @@ el('fullscreen').addEventListener('click', async () => {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await el('simulator').requestFullscreen();
   } catch {
-    status.textContent = 'FULLSCREEN UNAVAILABLE';
+    el('flight-status').textContent = 'Fullscreen unavailable.';
   }
 });
 
@@ -53,32 +48,19 @@ el('fullscreen').addEventListener('click', async () => {
 function startFlight() {
   const camera = new THREE.PerspectiveCamera(45, 1, .001, 1e12);
   const heading = new THREE.Quaternion();
-  const steering = new THREE.Euler(0, 0, 0, 'YXZ');
   const chaseRotation = new THREE.Quaternion();
   const chaseAim = new THREE.Vector3();
-  const flightAhead = new THREE.Vector3(0, 0, -1);
   const scene = new THREE.Scene();
   const loader = new THREE.TextureLoader();
   const sphere = new THREE.SphereGeometry(1, 96, 64);
   const ship = new THREE.Vector3();
   const fleet = makeFleet();
   const chaseOffset = new THREE.Vector3();
-  const forward = new THREE.Vector3();
-  const motion = new THREE.Vector3();
-  const course = new THREE.Vector3();
-  const relativePosition = new THREE.Vector3();
-  const localCourse = new THREE.Vector3();
-  const tiltAxis = new THREE.Vector3(0, 0, 1);
   const cameraOffset = new THREE.Vector3();
   const pointingCamera = new THREE.PerspectiveCamera();
   pointingCamera.rotation.order = 'YXZ';
   const properUp = new THREE.Vector3(0, 1, 0);
   let target = bodies[6];
-  let speed = 0;
-  let warpTimer;
-  let tracking = true;
-  let pointer;
-
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   viewport.append(renderer.domElement);
   scene.background = makeStarfield();
@@ -100,17 +82,6 @@ function startFlight() {
     if (body.name === 'Saturn') body.group.add(makeRings(body.sunward, body.tilt));
     scene.add(body.group);
 
-    const button = document.createElement('button');
-    button.className = 'destination';
-    const icon = document.createElement('span');
-    icon.className = body.name === 'Saturn' ? 'planet-icon ring' : 'planet-icon';
-    icon.style.setProperty('--orb', body.color);
-    const label = document.createElement('small');
-    label.textContent = body.index === 9 ? '03a' : String(body.index).padStart(2, '0');
-    button.append(icon, body.name, label);
-    button.addEventListener('click', () => select(body));
-    el('destinations').append(button);
-    body.button = button;
   }
 
   function resize() {
@@ -124,7 +95,7 @@ function startFlight() {
     pointingCamera.position.copy(chaseOffset);
     pointingCamera.lookAt(chaseAim);
     chaseRotation.copy(pointingCamera.quaternion);
-    if (tracking) pointAtTarget(true);
+    pointAtTarget(true);
   }
   new ResizeObserver(resize).observe(viewport);
   resize();
@@ -144,187 +115,17 @@ function startFlight() {
     heading.copy(pointingCamera.quaternion).multiply(chaseRotation.clone().invert());
   }
 
-  function select(body, frame = false) {
+  function showSector(body) {
     target = body;
-    for (const entry of bodies) entry.button.setAttribute('aria-pressed', String(entry === body));
-    const code = body.index === 9 ? '03A' : String(body.index).padStart(2, '0');
-    el('classification').textContent = `TARGET ${code} / ${body.type.toUpperCase()}`;
-    el('target-name').textContent = body.name;
-    el('diameter').textContent = `${format(body.radius * 2)} km`;
-    tracking = frame;
-    pointAtTarget(frame);
-    updateReadouts();
-  }
-
-  function arrive(showStatus) {
-    setSpeed(0);
     const sunward = target.index === 0 ? new THREE.Vector3(0, 0, 1) : target.sunward;
     const tangent = new THREE.Vector3().crossVectors(properUp, sunward).normalize();
     cameraOffset.copy(sunward).multiplyScalar(.79).addScaledVector(tangent, .63);
     cameraOffset.y = target.name === 'Saturn' ? -.14 : .35;
     const standOff = target.name === 'Saturn' ? 5.7 : 4.3;
     ship.copy(target.position).addScaledVector(cameraOffset.normalize(), target.radius * standOff);
-    select(target, true);
-    if (showStatus) {
-      clearTimeout(warpTimer);
-      status.textContent = `ARRIVED AT ${target.name.toUpperCase()}`;
-      warpTimer = setTimeout(updateStatus, 1800);
-    }
+    pointAtTarget(true);
   }
-
-  function updateStatus() {
-    status.textContent = speed > LIGHT_SPEED ? 'SUPERLUMINAL CRUISE' : speed > 0 ? 'CRUISE ENGAGED' : 'SYSTEMS ONLINE';
-  }
-
-  function setSpeed(value, updateInput = true) {
-    speed = value;
-    if (updateInput || Number(speedInput.value) !== speed) speedInput.value = String(speed);
-    speedInput.removeAttribute('aria-invalid');
-    el('speed-error').textContent = '';
-    throttle.value = value === 0 ? -2 : Math.max(-1.99, Math.log10(value));
-    el('speed-ratio').textContent = value === 0 ? '0.0000 c' : `${format(value / LIGHT_SPEED, 4)} c`;
-    updateStatus();
-  }
-
-  function adjustSpeed(increase) {
-    const next = increase ? (speed ? speed * 1.6 : 1) : speed / 1.6;
-    if (Number.isFinite(next)) setSpeed(next < .001 ? 0 : next);
-  }
-
-  function advanceShip() {
-    const step = Math.hypot(motion.x, motion.y, motion.z);
-    if (!step) return;
-    course.set(motion.x / step, motion.y / step, motion.z / step);
-    let travel = step;
-    let obstruction;
-
-    for (const body of bodies) {
-      // Transform the ray to the body's local frame, where its oblate
-      // surface becomes a sphere when the polar axis is stretched.
-      relativePosition.copy(ship).sub(body.position).applyAxisAngle(tiltAxis, -body.tilt);
-      relativePosition.y /= body.flattening;
-      localCourse.copy(course).applyAxisAngle(tiltAxis, -body.tilt);
-      localCourse.y /= body.flattening;
-      const localScale = localCourse.length();
-      localCourse.divideScalar(localScale);
-      const closest = -relativePosition.dot(localCourse);
-      if (closest <= 0) continue;
-      relativePosition.addScaledVector(localCourse, closest);
-      const clearanceRadius = body.radius + .01;
-      const halfChordSquared = clearanceRadius ** 2 - relativePosition.lengthSq();
-      if (halfChordSquared < 0) continue;
-      const entry = Math.max(0, closest - Math.sqrt(halfChordSquared)) / localScale;
-      if (entry > travel) continue;
-      travel = entry;
-      obstruction = body;
-    }
-
-    motion.copy(ship).addScaledVector(course, travel);
-    if (Number.isFinite(Math.hypot(motion.x, motion.y, motion.z))) ship.copy(motion);
-    else setSpeed(0);
-
-    if (obstruction) {
-      directions.clear();
-      clearTimeout(warpTimer);
-      setSpeed(0);
-      status.textContent = `SURFACE PROXIMITY / ${obstruction.name.toUpperCase()}`;
-    }
-  }
-
-  function updateReadouts() {
-    const distance = Math.hypot(target.position.x - ship.x, target.position.y - ship.y, target.position.z - ship.z);
-    el('distance').textContent = distance < AU ? `${format(distance)} km` : `${format(distance / AU, 3)} AU`;
-    const seconds = distance / LIGHT_SPEED;
-    el('light-time').textContent = seconds < 60 ? `${format(seconds, 2)} s` : seconds < 3600
-      ? `${format(seconds / 60, 2)} min` : `${format(seconds / 3600, 2)} h`;
-  }
-
-  speedInput.addEventListener('change', () => {
-    const raw = speedInput.value.trim();
-    const value = Number(raw);
-    if (!/^\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) || !Number.isFinite(value) || value < 0) {
-      speedInput.setAttribute('aria-invalid', 'true');
-      el('speed-error').textContent = 'Enter a finite speed of 0 km/s or higher.';
-      return;
-    }
-    setSpeed(value, false);
-  });
-  speedInput.addEventListener('keydown', event => {
-    if (event.key === 'Enter') speedInput.blur();
-  });
-  throttle.addEventListener('input', () => {
-    const exponent = Number(throttle.value);
-    setSpeed(exponent === -2 ? 0 : Number((10 ** exponent).toPrecision(5)));
-  });
-  el('brake').addEventListener('click', () => {
-    directions.clear();
-    setSpeed(0);
-  });
-  el('warp').addEventListener('click', () => {
-    directions.clear();
-    arrive(true);
-  });
-
-  const movementKeys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'];
-  window.addEventListener('keydown', event => {
-    if (event.target.closest('input') || controls.open || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (movementKeys.includes(event.code)) {
-      directions.add(event.code);
-      event.preventDefault();
-    } else if (event.code === 'Space' && !event.target.closest('button, a')) {
-      el('brake').click();
-      event.preventDefault();
-    } else if (event.key === '+' || event.key === '=' || event.key === '-') {
-      adjustSpeed(event.key !== '-');
-      event.preventDefault();
-    }
-  });
-  window.addEventListener('keyup', event => directions.delete(event.code));
-  window.addEventListener('blur', () => directions.clear());
-  el('help').addEventListener('click', () => directions.clear());
-
-  viewport.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    pointer = {x: event.clientX, y: event.clientY, id: event.pointerId};
-    viewport.setPointerCapture(event.pointerId);
-  });
-  viewport.addEventListener('pointermove', event => {
-    if (pointer?.id !== event.pointerId) return;
-    tracking = false;
-    steering.setFromQuaternion(heading);
-    steering.y -= (event.clientX - pointer.x) * .003;
-    steering.x = THREE.MathUtils.clamp(steering.x - (event.clientY - pointer.y) * .003, -1.56, 1.56);
-    heading.setFromEuler(steering);
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-  });
-  viewport.addEventListener('lostpointercapture', () => { pointer = undefined; });
-  viewport.addEventListener('wheel', event => {
-    event.preventDefault();
-    if (event.deltaY) adjustSpeed(event.deltaY < 0);
-  }, {passive: false});
-
-  arrive(false);
-  target.button.scrollIntoView({block: 'nearest', inline: 'center'});
-  let previousTime = performance.now();
-  let nextReadout = 0;
-  renderer.setAnimationLoop(time => {
-    const dt = Math.min(.1, Math.max(0, (time - previousTime) / 1000));
-    previousTime = time;
-    if (speed || directions.size) {
-      tracking = false;
-      forward.copy(flightAhead).applyQuaternion(heading);
-      const distance = Math.hypot(ship.x - target.position.x, ship.y - target.position.y, ship.z - target.position.z);
-      const maneuverSpeed = Math.max(1, Math.min(distance * .16, 1e7));
-      motion.set(
-        Number(directions.has('KeyD')) - Number(directions.has('KeyA')),
-        Number(directions.has('KeyE')) - Number(directions.has('KeyQ')),
-        Number(directions.has('KeyS')) - Number(directions.has('KeyW')),
-      ).normalize().applyQuaternion(heading).multiplyScalar(maneuverSpeed * dt);
-      motion.addScaledVector(forward, speed * dt);
-      advanceShip();
-    }
+  renderer.setAnimationLoop(() => {
     // Rebase the world around the ship. Uniform rescaling at extreme ranges
     // keeps translations finite on the GPU without altering apparent angles.
     const renderScale = Math.min(1, 1e10 / Math.max(Math.abs(ship.x), Math.abs(ship.y), Math.abs(ship.z), 1));
@@ -341,11 +142,8 @@ function startFlight() {
       body.group.scale.setScalar(body.radius * renderScale);
     }
     renderer.render(scene, camera);
-    if (time >= nextReadout) {
-      updateReadouts();
-      nextReadout = time + 100;
-    }
   });
+  return showSector;
 }
 
 function makeFleet() {
@@ -770,4 +568,67 @@ function makeStarfield() {
   return texture;
 }
 
-if (renderer) startFlight();
+const showSector = renderer ? startFlight() : () => {};
+const sectors = [
+  {body: bodies[6], cost: 3, income: 1},
+  {body: bodies[4], cost: 4, income: 2},
+  {body: bodies[5], cost: 6, income: 2},
+  {body: bodies[8], cost: 9, income: 1},
+];
+const secured = new Set();
+let orders, supply, selected;
+const buttons = sectors.map((sector, index) => {
+  const button = document.createElement('button');
+  button.className = 'destination';
+  button.onclick = () => inspect(index);
+  el('destinations').append(button);
+  return button;
+});
+function inspect(index) {
+  selected = index;
+  showSector(sectors[index].body);
+  refresh();
+}
+function refresh() {
+  const sector = sectors[selected];
+  const done = secured.size === sectors.length || orders === 0;
+  buttons.forEach((button, i) => {
+    button.textContent = sectors[i].body.name + (secured.has(i) ? ' · Secured' : ' · Open');
+    button.setAttribute('aria-pressed', String(i === selected));
+  });
+  el('target-name').textContent = sector.body.name;
+  el('classification').textContent = secured.has(selected) ? 'ALLIED SECTOR' : 'OPEN SECTOR';
+  el('supply').textContent = supply;
+  el('orders').textContent = orders;
+  el('progress').textContent = secured.size + ' / 4';
+  el('sector-info').textContent = 'Establishing a base costs ' + sector.cost + ' supply. This base produces +' + sector.income + ' per resupply order.';
+  el('deploy').disabled = done || secured.has(selected) || supply < sector.cost;
+  el('resupply').disabled = done;
+  el('resupply').textContent = 'Resupply +' + income();
+  if (done) el('flight-status').textContent = secured.size === 4 ? 'Campaign won. All four bases are online.' : 'Campaign lost. Your command window has closed.';
+}
+function income() {
+  return 2 + [...secured].reduce((total, index) => total + sectors[index].income, 0);
+}
+el('deploy').onclick = () => {
+  supply -= sectors[selected].cost;
+  secured.add(selected);
+  orders--;
+  el('flight-status').textContent = sectors[selected].body.name + ' base established.';
+  refresh();
+};
+el('resupply').onclick = () => {
+  supply += income();
+  orders--;
+  el('flight-status').textContent = 'Supply convoy received.';
+  refresh();
+};
+function restart() {
+  secured.clear();
+  supply = 5;
+  orders = 8;
+  el('flight-status').textContent = 'Establish four orbital bases in eight orders.';
+  inspect(0);
+}
+el('restart').onclick = restart;
+restart();

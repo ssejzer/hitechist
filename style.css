@@ -78,3 +78,9 @@ dialog a{color:#a9c4ff}
 @media(max-width:800px){.topbar{padding:0 16px;height:64px}.navigation{left:16px;top:81px;width:156px}.target{left:190px}.flight{left:16px;right:16px}.flight-top{gap:10px}.action{padding:0 9px}.view-label{display:none}footer{padding:0 16px}}
 @media(max-width:570px){.scale{display:none}.navigation{right:12px;left:12px;width:auto;top:75px}.panel-head{height:36px}.nav-caption{display:none}#destinations{display:flex;overflow:auto;padding-top:5px}.destination{width:auto;min-width:max-content}.destination small{display:none}.vignette{background:linear-gradient(0deg,#080a0f 4%,transparent 65%)}.target{left:17px;bottom:176px}.target h1{font-size:60px;margin:7px 0 13px}.measurements{gap:10px}.measurements div{padding-right:10px}.measurements strong{font-size:11px}.measurements span{font-size:9px}.flight{bottom:47px;padding:10px}.flight-top{grid-template-columns:1fr 1.5fr}.action{height:33px}.shortcuts{display:none}}
 .unavailable{display:grid;place-items:center;padding:150px 16px;color:#c2cede;text-align:center}
+
+#viewport,#viewport:active{cursor:default;touch-action:auto}
+.campaign{display:flex;align-items:center;gap:10px}
+.campaign p{flex:1;margin:0;line-height:1.4}
+.campaign button:disabled{opacity:.45;cursor:default}
+@media(max-width:650px){.campaign{flex-wrap:wrap}.campaign p{flex-basis:100%}.campaign .action{flex:1}.target{bottom:180px}}
